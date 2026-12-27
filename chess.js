@@ -73,8 +73,10 @@ function search(s,d,a,b,end){if(Date.now()>end)throw 'time';
  for(const m of all.filter(m=>!q||s.b[m.to]).sort((x,y)=>g(y)-g(x))){const v=-search(make(s,m),d-1,-b,-a,end);if(v>=b)return v;a=Math.max(a,v)}
  return a}
 function choose(s,level,ms=2500){const L=LEVELS[level],all=legal(s),any=()=>all[Math.random()*all.length|0];
- if(Math.random()<L.rand)return any();
- const end=Date.now()+ms,noise=all.map(()=>Math.random()*L.noise);let best=any(),order=all.map((m,i)=>[m,noise[i]]);
+ const open=s.n<=8,bias=m=>{if(!open)return 0;if(m.castle)return 60;const p=s.b[m.from].toLowerCase(),f=m.from&7,home=(m.from>>4)===(s.t==='w'?7:0);
+  if(p==='p')return f===3||f===4?40:f===2?15:-60;if((p==='n'||p==='b')&&home)return(m.to&7)%7?35:-25;return p==='n'||p==='b'?0:-40};
+ if(Math.random()<L.rand){const good=all.filter(m=>bias(m)>0);return good.length?good[Math.random()*good.length|0]:any()}
+ const end=Date.now()+ms,noise=all.map(m=>Math.round(Math.random()*L.noise*(open?.3:1))+bias(m));let best=any(),order=all.map((m,i)=>[m,noise[i]]);
  try{for(let d=1;d<=L.d;d++){let top=-1e9,pick;for(const[m,z]of order){const v=-search(make(s,m),d-1,-1e9,-(top-z),end)+z;if(v>top){top=v;pick=m}}best=pick;order.sort((x,y)=>(y[0]===pick)-(x[0]===pick))}}catch(e){if(e!=='time')throw e}
  return best}
 if(typeof module!=='undefined')module.exports={fromFEN,start,legal,make,san,parse,uci,replay,result,choose,inCheck,sq,LEVELS};
