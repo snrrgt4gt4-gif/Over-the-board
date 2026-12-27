@@ -55,28 +55,38 @@ function parse(s,text){let t=text.replace(/\s|e\.p\.|[+#!?=]/g,'').replace(/0/g,
 const key=s=>s.b.map(p=>p||'.').join('')+s.t+s.c+(s.ep>=0&&legal(s).some(m=>m.ep)?s.ep:'');
 function replay(list){let s=start();const sans=[],seen={[key(s)]:1};let reps=1;
  for(const u of list){const all=legal(s),m=all.find(a=>uci(a)===u);if(!m)throw Error('Saved game is damaged');sans.push(san(s,m,all));s=make(s,m);const k=key(s);reps=seen[k]=(seen[k]||0)+1}
- return{s,sans,over:result(s,reps)}}
+ return{s,sans,seen,over:result(s,reps)}}
 function result(s,reps=1){if(!legal(s).length)return inCheck(s)?{r:s.t==='w'?'0-1':'1-0',why:'Checkmate. '+(s.t==='w'?'Black':'White')+' wins.'}:{r:'1/2-1/2',why:'Draw by stalemate.'};
  const rest=s.b.map((p,i)=>p&&p.toLowerCase()!=='k'?[p.toLowerCase(),((i>>4)+(i&7))%2]:null).filter(Boolean);
  let why=!rest.length||(rest.length===1&&'bn'.includes(rest[0][0]))||rest.every(a=>a[0]==='b'&&a[1]===rest[0][1])?'insufficient material':reps>=3?'threefold repetition':s.h>=100?'the fifty-move rule':null;
  return why?{r:'1/2-1/2',why:'Draw by '+why+'.'}:null}
 const V={p:100,n:320,b:330,r:500,q:900,k:0};
-function score(s){let v=0;for(let i=0;i<120;i++){const p=!(i&0x88)&&s.b[i];if(!p)continue;const t=p.toLowerCase(),w=col(p)==='w',f=i&7,r=i>>4;
- let x=V[t]+(t==='k'?0:14-2*(Math.abs(f-3.5)+Math.abs(r-3.5))*(t==='r'||t==='q'?.3:1));
- if(t==='p')x+=(w?6-r:r-1)*4;if(t==='k'&&r===(w?7:0)&&(f<3||f>5))x+=25;v+=w?x:-x}
- return s.t==='w'?v:-v}
-const LEVELS={'Beginner':{d:1,rand:.45,noise:150},'Club Beginner':{d:2,rand:.15,noise:90},'Intermediate':{d:3,rand:0,noise:30},'Advanced':{d:6,rand:0,noise:0}};
+function score(s){let v=0,mat=0;const all=[],K={};for(let i=0;i<120;i++){const p=!(i&0x88)&&s.b[i];if(!p)continue;const t=p.toLowerCase();if(t==='k')K[col(p)]=i;else if(t!=='p')mat+=V[t];all.push([i,p,t])}
+ const end=mat<=2600,mid=i=>Math.abs((i&7)-3.5)+Math.abs((i>>4)-3.5);
+ for(const[i,p,t]of all){const w=col(p)==='w',f=i&7,r=i>>4,adv=w?6-r:r-1;
+  let x=V[t]+(t==='k'?0:14-2*mid(i)*(t==='r'||t==='q'?.3:1));
+  if(t==='p')x+=end?adv*adv*4:adv*4;if(t==='k'){if(end)x+=30-8*mid(i);else if(r===(w?7:0)&&(f<3||f>5))x+=25}v+=w?x:-x}
+ if(end&&Math.abs(v)>300){const l=K[v>0?'b':'w'],d=Math.abs((K.w&7)-(K.b&7))+Math.abs((K.w>>4)-(K.b>>4));v+=Math.sign(v)*Math.round(10*mid(l)+4*(14-d))}
+ v=Math.round(v);return s.t==='w'?v:-v}
+const LEVELS={'Beginner':{d:1,T:90,blind:.35,max:500,elo:200},'Club Beginner':{d:2,T:45,blind:.12,max:320,elo:550},'Intermediate':{d:3,T:18,blind:0,max:100,elo:950},'Advanced':{d:6,T:0,blind:0,max:0,elo:1250}};
 function search(s,d,a,b,end){if(Date.now()>end)throw 'time';
  const q=d<=0;if(q){const e=score(s);if(e>=b||d<-4)return e;a=Math.max(a,e)}
  const all=legal(s);if(!all.length)return inCheck(s)?-1e5-d:0;
  const g=m=>s.b[m.to]?10*V[s.b[m.to].toLowerCase()]-V[s.b[m.from].toLowerCase()]/10:0;
  for(const m of all.filter(m=>!q||s.b[m.to]).sort((x,y)=>g(y)-g(x))){const v=-search(make(s,m),d-1,-b,-a,end);if(v>=b)return v;a=Math.max(a,v)}
  return a}
-function choose(s,level,ms=2500){const L=LEVELS[level],all=legal(s),any=()=>all[Math.random()*all.length|0];
+function choose(s,level,{adapt=0,seen={},ms=3000}={}){const L=LEVELS[level],all=legal(s);
+ const T=Math.max(0,L.T*(1-.5*adapt))+(L.T?0:Math.max(0,-adapt)*30),blind=L.blind*(1-.6*adapt),max=Math.round(L.max*(1-.4*adapt)+(L.T?0:Math.max(0,-adapt)*80));
  const open=s.n<=8,bias=m=>{if(!open)return 0;if(m.castle)return 60;const p=s.b[m.from].toLowerCase(),f=m.from&7,home=(m.from>>4)===(s.t==='w'?7:0);
   if(p==='p')return f===3||f===4?40:f===2?15:-60;if((p==='n'||p==='b')&&home)return(m.to&7)%7?35:-25;return p==='n'||p==='b'?0:-40};
- if(Math.random()<L.rand){const good=all.filter(m=>bias(m)>0);return good.length?good[Math.random()*good.length|0]:any()}
- const end=Date.now()+ms,noise=all.map(m=>Math.round(Math.random()*L.noise*(open?.3:1))+bias(m));let best=any(),order=all.map((m,i)=>[m,noise[i]]);
- try{for(let d=1;d<=L.d;d++){let top=-1e9,pick;for(const[m,z]of order){const v=-search(make(s,m),d-1,-1e9,-(top-z),end)+z;if(v>top){top=v;pick=m}}best=pick;order.sort((x,y)=>(y[0]===pick)-(x[0]===pick))}}catch(e){if(e!=='time')throw e}
+ const ahead=score(s)>100,list=all.map(m=>{const n=make(s,m);return{m,n,z:bias(m)-(ahead&&seen[key(n)]?80:0),mate:inCheck(n)&&!legal(n).length}});
+ if(open){const f=list.filter(x=>bias(x.m)>-25||s.b[x.m.to]);if(f.length)list.splice(0,list.length,...f)}
+ const mate=list.find(x=>x.mate);if(mate&&level!=='Beginner')return mate.m;
+ const soft=rows=>{const top=Math.max(...rows.map(r=>r.v)),ok=rows.filter(r=>r.v>=top-max);if(!T)return ok.find(r=>r.v===top).m;
+  const w=ok.map(r=>Math.exp((r.v-top)/T));let x=Math.random()*w.reduce((a,b)=>a+b);return(ok.find((r,i)=>(x-=w[i])<=0)||ok[0]).m};
+ if(Math.random()<blind)return soft(list.map(x=>({m:x.m,v:-score(x.n)+x.z})));
+ const end=Date.now()+ms;let best=list[0].m;
+ try{for(let d=1;d<=L.d;d++){let top=-1e9;const rows=list.map(x=>{const v=-search(x.n,d-1,-1e9,top===-1e9?1e9:-(top-max-1-x.z),end)+x.z;top=Math.max(top,v);return{m:x.m,v,x}});
+  best=soft(rows);rows.sort((a,b)=>b.v-a.v);list.splice(0,list.length,...rows.map(r=>r.x))}}catch(e){if(e!=='time')throw e}
  return best}
 if(typeof module!=='undefined')module.exports={fromFEN,start,legal,make,san,parse,uci,replay,result,choose,inCheck,sq,LEVELS};

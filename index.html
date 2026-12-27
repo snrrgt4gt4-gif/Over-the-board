@@ -20,13 +20,14 @@ ol{max-height:11em;overflow:auto;padding:0;list-style:none}li{display:grid;grid-
 <div class="row"><select id="level" aria-label="Difficulty"><option>Beginner</option><option selected>Club Beginner</option><option>Intermediate</option><option>Advanced</option></select>
 <select id="side" aria-label="Your colour"><option value="w">White</option><option value="b">Black</option></select><button id="new">New game</button></div>
 <div id="latest" aria-live="assertive"><div class="dim" id="who"></div><div id="move"></div><div id="words"></div></div>
-<p id="msg" role="status">Loading…</p>
+<p class="dim" id="now"></p><p id="msg" role="status">Loading…</p>
 <form id="form" class="row"><input id="in" placeholder="Your move" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" enterkeyhint="go"><button id="play">Play</button></form>
 <ol id="hist"></ol>
 <div class="row"><button id="undo">Undo turn</button><button id="show">Show board</button><button id="copy">Copy PGN</button></div>
-<div id="board" hidden></div><textarea id="pgn" hidden readonly></textarea>
+<div class="row"><button id="resign">Resign</button></div><div id="board" hidden></div><textarea id="pgn" hidden readonly></textarea>
+<details><summary>Game history and rating</summary><p id="elo"></p><p class="dim" id="tally"></p><label><input type="checkbox" id="adapt" style="min-height:0"> Adapt the opponent to my results</label><div id="past"></div></details>
 <details><summary>Notation help</summary><p>K king, Q queen, R rook, B bishop, N knight; no letter means a pawn. x capture, + check, # checkmate. O-O castles kingside, O-O-O queenside. Nbd2: the knight on the b-file goes to d2. e8=Q: pawn promotes to a queen. e2e4 (from, to) also works.</p></details>
-<details><summary>About difficulty</summary><p>These are not Elo ratings. Beginner often moves at random and looks one move ahead. Club Beginner looks a little further and still slips. Intermediate looks three moves deep. Advanced thinks for up to 2.5 seconds; it is still a modest engine.</p></details>
+<details><summary>About difficulty</summary><p>Rough guesses, not measured: Beginner 100–300, Club Beginner 400–700, Intermediate 800–1100, Advanced 1100–1400. Lower levels sometimes overlook threats. With adapting on, each win makes your next game at that level a little harder and each loss a little easier.</p></details>
 <script src="chess.js"></script><script>
 const $=id=>document.getElementById(id),NAMES={K:'King',Q:'Queen',R:'Rook',B:'Bishop',N:'Knight'},STORE='otb1';
 let g={moves:[],side:'w',level:'Club Beginner',date:''},state,busy=false,token=0;
@@ -34,7 +35,20 @@ const today=()=>{const d=new Date();return[d.getFullYear(),d.getMonth()+1,d.getD
 const save=()=>{g.date=g.date||today();try{localStorage.setItem(STORE,JSON.stringify(g))}catch(e){$('msg').textContent='Warning: this phone could not save the game.'}};
 const say=t=>$('msg').textContent=t;
 const words=n=>n.startsWith('O-O-O')?'Castle queenside':n.startsWith('O-O')?'Castle kingside':(NAMES[n[0]]||'Pawn')+(n.includes('x')?' takes ':' to ')+n.match(/[a-h][1-8](?!.*[a-h][1-8])/)[0]+(n.includes('=')?', promoting to '+NAMES[n.split('=')[1][0]]:'')+(n.includes('#')?', checkmate':n.includes('+')?', check':'');
-function render(){state=replay(g.moves);const{s,sans,over}=state,mine=g.side==='w'?0:1;
+const read=(k,d)=>{try{return JSON.parse(localStorage.getItem(k))??d}catch(e){return d}};
+let hist=read('otbh',[]),opt=read('otbo',{on:true,a:{}});
+const keep=()=>{try{localStorage.setItem('otbh',JSON.stringify(hist));localStorage.setItem('otbo',JSON.stringify(opt))}catch(e){say('Warning: history could not be saved.')}};
+const clamp=x=>Math.max(-1,Math.min(1,x));
+function record(){const i=hist.findIndex(x=>x.id===g.id);
+ if(state.over&&i<0&&g.moves.length){const r=state.over.r,res=r[1]==='/'?.5:(r==='1-0')===(g.side==='w')?1:0;
+  hist.push({id:g.id,date:g.date,level:g.level,res,adapt:g.adapt||0,pgn:pgn()});opt.a[g.level]=clamp((opt.a[g.level]||0)+(res-.5)*.5);keep()}
+ else if(!state.over&&i>=0){const[x]=hist.splice(i,1);opt.a[x.level]=clamp((opt.a[x.level]||0)-(x.res-.5)*.5);keep()}}
+function stats(){let e=400;hist.forEach((x,i)=>{const o=LEVELS[x.level].elo+150*x.adapt;e+=(i<10?80:32)*(x.res-1/(1+10**((o-e)/400)))});
+ $('elo').textContent=hist.length<3?`Rating estimate appears after 3 finished games (${hist.length} so far).`:`Estimated rating: about ${Math.round(e/50)*50}, from ${hist.length} games. Very rough, and not comparable with Chess.com.`;
+ $('tally').textContent=Object.keys(LEVELS).map(l=>{const a=hist.filter(x=>x.level===l),n=v=>a.filter(x=>x.res===v).length;return a.length?`${l}: ${n(1)} won, ${n(0)} lost, ${n(.5)} drawn`:''}).filter(Boolean).join(' · ');
+ $('past').innerHTML='';[...hist].reverse().forEach(x=>{const b=document.createElement('button');b.style.cssText='width:100%;margin-top:6px';b.textContent=`${x.date} · ${x.level} · ${x.res===1?'Won':x.res?'Draw':'Lost'} · copy PGN`;b.onclick=()=>copy(x.pgn);$('past').append(b)})}
+function note(){$('now').textContent=`This game: ${g.level}, you are ${g.side==='w'?'White':'Black'}.`+($('level').value!==g.level||$('side').value!==g.side?' Tap New game to use your new choice.':'')}
+function render(){state=replay(g.moves);if(g.resigned)state.over={r:g.side==='w'?'0-1':'1-0',why:'You resigned.'};g.id=g.id||Date.now();const{s,sans,over}=state,mine=g.side==='w'?0:1;
  let i=sans.length-1;while(i>=0&&i%2===mine)i--;
  $('who').textContent=i>=0?'Computer plays':'';$('move').textContent=i>=0?sans[i]:'';$('words').textContent=i>=0?words(sans[i]):'';
  $('hist').innerHTML='';for(let j=0;j<sans.length;j+=2){const li=document.createElement('li');li.innerHTML=`<span class="dim">${j/2+1}.</span>`+[j,j+1].map(k=>`<span class="${k%2===mine?'me':'cpu'}">${sans[k]||''}</span>`).join('');$('hist').append(li)}
@@ -43,9 +57,13 @@ function render(){state=replay(g.moves);const{s,sans,over}=state,mine=g.side==='
  const sym={k:'♚',q:'♛',r:'♜',b:'♝',n:'♞',p:'♟'};$('board').innerHTML='';
  for(let k=0;k<64;k++){const v=g.side==='w'?k:63-k,r=v>>3,f=v%8,p=s.b[r*16+f],d=document.createElement('div');d.className=(r+f)%2?'':'l';
   d.innerHTML=(p?`<span class="${p<'a'?'W':'B'}">${sym[p.toLowerCase()]}\uFE0E</span>`:'')+`<i>${k%8===0?8-r:''}${k>=56?'abcdefgh'[f]:''}</i>`;$('board').append(d)}
- $('undo').disabled=g.moves.length<=mine}
+ $('undo').disabled=g.moves.length<=mine||!!g.resigned;$('resign').disabled=!!state.over||!g.moves.length;record();stats();note()}
+let worker;const stop=()=>{token++;busy=false;if(worker){worker.terminate();worker=null}};
 function reply(){render();if(state.over||state.s.t===g.side)return;busy=true;const t=++token;
- setTimeout(()=>{if(t!==token)return;try{g.moves.push(uci(choose(state.s,g.level)));save();busy=false;render()}catch(e){busy=false;say('The computer hit a problem: '+e.message+'. Close and reopen the app to retry.')}},400)}
+ const fail=()=>{stop();say('The computer hit a problem. Close and reopen the app to retry.')};
+ try{worker=worker||new Worker('worker.js')}catch(e){return fail()}
+ worker.onerror=fail;worker.onmessage=e=>{if(t!==token)return;g.moves.push(e.data);save();busy=false;render()};
+ worker.postMessage({moves:g.moves,level:g.level,adapt:opt.on?g.adapt||0:0})}
 $('form').onsubmit=e=>{e.preventDefault();try{
  if(busy)return say('Computer is calculating…');
  if(state.over)return say('The game is over. '+state.over.why+' Undo or start a new game.');
@@ -54,13 +72,16 @@ $('form').onsubmit=e=>{e.preventDefault();try{
  g.moves.push(uci(r.move));save();$('in').value='';$('in').blur();$('pgn').hidden=true;reply()}catch(x){say('Something went wrong: '+x.message)}};
 const unfinished=()=>g.moves.length>0&&!state.over;
 let armed=0;$('new').onclick=()=>{if(unfinished()&&Date.now()-armed>4000){armed=Date.now();return say('Tap New game again to abandon this game.')}
- armed=0;token++;busy=false;g={moves:[],side:$('side').value,level:$('level').value,date:today()};save();$('in').value='';$('pgn').hidden=true;reply()};
-$('undo').onclick=()=>{token++;busy=false;const mine=g.side==='w'?0:1;let n=g.moves.length-1;while(n>=0&&n%2!==mine)n--;if(n<0)return say('Nothing to undo.');g.moves.length=n;save();reply()};
+ armed=0;stop();g={moves:[],side:$('side').value,level:$('level').value,id:Date.now(),adapt:opt.on?opt.a[$('level').value]||0:0,date:today()};save();$('in').value='';$('pgn').hidden=true;reply()};
+$('undo').onclick=()=>{stop();const mine=g.side==='w'?0:1;let n=g.moves.length-1;while(n>=0&&n%2!==mine)n--;if(n<0)return say('Nothing to undo.');g.moves.length=n;save();reply()};
 $('show').onclick=()=>{const b=$('board');b.hidden=!b.hidden;$('show').textContent=b.hidden?'Show board':'Hide board';if(!b.hidden)b.scrollIntoView()};
 function pgn(){const r=state.over?state.over.r:'*',w=g.side==='w',c='Computer ('+g.level+')';
  const tags={Event:'Over the Board',Site:'At home',Date:g.date||'????.??.??',Round:'-',White:w?'Me':c,Black:w?c:'Me',Result:r};
  return Object.entries(tags).map(([k,v])=>`[${k} "${v}"]`).join('\n')+'\n\n'+state.sans.map((m,i)=>(i%2?'':i/2+1+'. ')+m).concat(r).join(' ')+'\n'}
-$('copy').onclick=async()=>{const t=pgn();$('pgn').value=t;try{await navigator.clipboard.writeText(t);say('PGN copied.')}catch(e){$('pgn').hidden=false;$('pgn').select();say('Press and hold the text below to copy it.')}};
+async function copy(t){$('pgn').value=t;try{await navigator.clipboard.writeText(t);say('PGN copied.')}catch(e){$('pgn').hidden=false;$('pgn').select();say('Press and hold the text below to copy it.')}}
+$('copy').onclick=()=>copy(pgn());
+let quit=0;$('resign').onclick=()=>{if(Date.now()-quit>4000){quit=Date.now();return say('Tap Resign again to confirm.')}stop();g.resigned=true;save();render()};
+$('level').onchange=$('side').onchange=note;$('adapt').checked=opt.on;$('adapt').onchange=()=>{opt.on=$('adapt').checked;keep()};
 try{const x=JSON.parse(localStorage.getItem(STORE));if(x){replay(x.moves);g=x}}catch(e){setTimeout(()=>say('The saved game could not be restored. Starting fresh.'),50)}
 $('level').value=g.level;$('side').value=g.side;reply();
 if('serviceWorker'in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
